@@ -28,6 +28,7 @@ function Favorites()
 	r.vehicles = {}
 	r.dupes = {}
 	r.materials = {}
+	r.custom = {}
 	return r
 end
 local g_favorites = Favorites()
@@ -89,6 +90,17 @@ function GetEntityFromList(listName, className)
 		end
 	end
 	return entity
+end
+
+-- Entity FindCustomEntity(string spawnname): Returns entity from custom lists or nil if not found.
+function FindCustomEntity(spawnname)
+	for _, listName in ipairs({"SpawnableEntities", "Weapon", "NPC", "Vehicles"}) do
+		local entity = GetEntityFromList(listName, spawnname)
+		if entity != nil and entity.ScriptedEntityType != nil then
+			return entity
+		end
+	end
+	return nil
 end
 
 -- table TableRemove(table t, function(t, i, j) fnKeep): Optimized table element removal function.
@@ -542,6 +554,48 @@ hook.Add("PopulateFavorites", "AddFavoritesContent", function(panelContent, tree
 				end
 			end
 
+			if table.IsEmpty(g_favorites.custom) == false then
+				empty = false
+
+				local save = false
+				TableRemove(g_favorites.custom, function(t, i, j)
+					if FindCustomEntity(t[i]) == nil then -- Delete if the addon is gone.
+						print("Removing invalid custom entity: " .. tostring(t[i]) .. "!")
+						save = true
+						return false
+					end
+					return true
+				end)
+				if save then Save(g_file) end
+
+				-- Add custom entities to their own categories or "#gmod_favorites.other" as a fallback.
+				local sections = {}
+				for i, spawnname in ipairs(g_favorites.custom) do
+					local entity = FindCustomEntity(spawnname)
+					local category = entity.Category or "#gmod_favorites.other"
+					sections[category] = sections[category] or {}
+					table.insert(sections[category], { index = i, spawnname = spawnname, entity = entity })
+				end
+
+				for category, items in SortedPairs(sections) do
+					Header(self, category)
+					for _, item in ipairs(items) do
+						local entity = item.entity
+						local p = spawnmenu.CreateContentIcon(entity.ScriptedEntityType, self.PropPanel, {
+							nicename  = entity.PrintName or entity.Name or item.spawnname,
+							spawnname = item.spawnname,
+							material  = entity.IconOverride or "entities/" .. item.spawnname .. ".png",
+							admin     = entity.AdminOnly
+						})
+						if IsValid(p) then
+							p.f_table = g_favorites.custom
+							p.f_index = item.index
+							p.f_item  = item.spawnname
+						end
+					end
+				end
+			end
+
 			if empty then
 				local tutorial = GetConVar("favorites_tutorial"):GetBool()
 				if tutorial then
@@ -761,6 +815,12 @@ hook.Add("Think", "Favorite", function() -- I wanted to avoid this hook, but it'
 			elseif t.m_Type == "material" then
 				Toggle(g_favorites.materials, hovered.m_SpawnName)
 				SaveRefresh()
+			else
+				-- Handle custom spawnmenu content types.
+				if t.m_SpawnName != nil and t.m_SpawnName != "" and FindCustomEntity(t.m_SpawnName) != nil then
+					Toggle(g_favorites.custom, t.m_SpawnName)
+					SaveRefresh()
+				end
 			end
 		elseif hovered:GetName() == "SpawnIcon" then
 			surface.PlaySound("ui/buttonclick.wav")
